@@ -18,7 +18,7 @@ Not affiliated with Loopster.
 | **Search firms × executives leaving public companies** (SEC 8-K) | 10 firms, 8 showing a public-company placement at source; the two people per firm; one angle of copy. Loaded in Supabase; work emails not looked up yet. |
 | **Independent benefits brokers** (Form 5500) | 10 brokers re-checked in the federal file, a website for all 10, both people for 7; one angle of copy. Loaded in Supabase; work emails not looked up yet. |
 
-What didn't work, said plainly: the trigger score (a new platform leader, the fund naming its outbound tools, a GTM engineer post at the fund) did not run in Loopster, so funds are ranked by an 8-section fit score instead; only 3 of the first 50 funds checked passed fit. Every built segment has a rival saying something close. We didn't find anyone handing a fund a ready list for one portfolio company: that's the wedge.
+What didn't work, said plainly: the trigger score (a new platform leader, the fund naming its outbound tools, a GTM engineer post at the fund) did not run in Loopster, so funds are ranked by an 8-section fit score instead. Every built segment has a rival saying something close. We didn't find anyone handing a fund a ready list for one portfolio company: that's the wedge.
 
 Read the [thesis](research/loopster/thesis.md), the [VC campaign plan](research/loopster/vc-funds/PLAN.md) and the [copy](research/loopster/vc-funds/copy.md).
 
