@@ -8,15 +8,56 @@ Any pre-PMF company can run the same test.
 
 Not affiliated with Loopster.
 
+## What it found on Loopster
+
+18 market guesses went through the same test: do 2+ dated reasons stack, does a rival already say it, can we count them for free, can we name 10 real ones. Inside them we tested 32 narrower pockets: **3 built, 21 ready to test, 2 ruled out, 6 not tested** ([full index](research/loopster/pocket/handover-index.md)).
+
+| Segment | What was built |
+| --- | --- |
+| **Hands-on GTM VC funds** (lead) | In Loopster: US venture funds from the SEC's list, each checked for fit with a one-line reason and scored. Primary picked, its two people found with work emails. Its portfolio company 1mind: 22 target accounts, 22 buyers, 17 with a work email, 1 with a possible warm path to the fund. Delivered as a read-only Loopster share link. Copy: 3 angles, same funds, same list. |
+| **Search firms × executives leaving public companies** (SEC 8-K) | 10 firms, 8 showing a public-company placement at source; the two people per firm; one angle of copy. Loaded in Supabase; work emails not looked up yet. |
+| **Independent benefits brokers** (Form 5500) | 10 brokers re-checked in the federal file, a website for all 10, both people for 7; one angle of copy. Loaded in Supabase; work emails not looked up yet. |
+
+What didn't work, said plainly: the trigger score (a new platform leader, the fund naming its outbound tools, a GTM engineer post at the fund) did not run in Loopster, so funds are ranked by an 8-section fit score instead; only 3 of the first 50 funds checked passed fit. Every built segment has a rival saying something close. We didn't find anyone handing a fund a ready list for one portfolio company: that's the wedge.
+
+Read the [thesis](research/loopster/thesis.md), the [VC campaign plan](research/loopster/vc-funds/PLAN.md) and the [copy](research/loopster/vc-funds/copy.md).
+
+### How we ran it
+
+One day, 3 Dec 2026 (Brazil time): a three-person team, one person orchestrating parallel Claude sessions. No email went to a prospect.
+
+- **08:00-11:30** research: company intel (38 files), then a speed run on VC funds.
+- **10:00-13:00** the pocket test on all 18 segments, and hand-overs for the 3 built.
+- **13:00-17:00** the build: Loopster tables, copy, Slack and Supabase, the reply Worker.
+- **16:04** the first real reply through the full path, on test copy. **17:16** again with the real 1mind email; the drafted answer hands over the list.
+- **Supabase** holds 45 accounts and 64 people across the 3 segments, the copy, and every reply.
+
+## The system
+
 ```text
-Public company intel -> pocket cards + falsification -> list + copy
-  -> own-inbox test only -> reply Worker -> Slack + reply draft / Supabase
-  -> next segment x message bet
+ 1 RESEARCH   the company + its market, public sources only
+ 2 PICK       18 market guesses -> one test -> VC funds (hero) + 2 more built, 21 queued
+ 3 LIST       in Loopster: funds -> fit + why it fits -> fund + 2 people
+              -> portfolio company -> buyers + work emails + possible warm path
+ 4 COPY       3 angles, same funds, same list
+ 5 SEND       Loopster -> Smartlead -> our own test inboxes only
+ 6 REPLY      Smartlead webhook -> Cloudflare Worker -> Slack: the reply + a drafted answer
+ 7 STORE      Supabase: accounts, people, lists, messages, replies, tagged by segment
+ 8 READ       which segment x angle gets replies -> the next bet
+ A human approves every spend and every send.
 ```
 
 The proof tests the wiring, not demand. Signal monitoring, social listening, and the warm follow-up loop are architecture, not delivered features. See [AGENTS.md](AGENTS.md) for approvals and data-handling rules.
 
 Skills ship as the public method (SKILL.md); the sub-skills they call are third-party or bring-your-own.
+
+## Proof: a real reply, end to end
+
+A test email went from Smartlead to our own inbox; the reply came back through the Worker and landed in Slack with a drafted answer that hands over the list as a read-only Loopster share link, and was saved in Supabase.
+
+![A reply in Slack with a drafted answer that hands over the list](docs/img/slack-reply.png)
+
+Email address blurred. Nothing was sent to a prospect.
 
 ## Run it on your company
 
@@ -42,21 +83,21 @@ Copy each prompt into your agent, replacing the bracketed inputs. Research and p
 
 > In parallel with List, use [selected pocket] and [verified claims] to propose three distinct angles for the lead campaign and say what would disprove each. Wait for my angle pick before drafting full sequences: three emails of at most 75 words each per approved angle and per role used. Use placeholders until the list fields are ready. Keep the drafts unsent and ask me to review claims, merge fields, role fit, and whether we can deliver the offer.
 
-### 6. Proof — P1
+### 6. Reply test
 
 > Plan an end-to-end reply check using only [explicitly approved controlled inboxes] in a dedicated test campaign. Have the human confirm the exact allowlist and approve the send before doing anything external. Verify that a reply event reaches the Worker, produces a Slack alert and an unsent reply draft, and creates a row in Supabase. If there is no real reply, use a labeled synthetic fixture locally, or replay it externally only with explicit permission. Report which path actually ran. Never send the draft.
 
-### 7. Store — P2
+### 7. Store
 
-> Using [approved local artifacts] and [isolated Supabase destination], review the P2 migration and draft a least-privilege loader plan for accounts, people, lists, and messages, with signals optional. Tag rows by segment and, where applicable, lane and message angle. Include a segment results view, distinguish synthetic from real evidence, and dry-run with fixtures. Ask the human to review and apply any external change. Report P2 load counts separately from any P1 reply evidence.
+> Using [approved local artifacts] and [isolated Supabase destination], review the store migration and draft a least-privilege loader plan for accounts, people, lists, and messages, with signals optional. Tag rows by segment and, where applicable, lane and message angle. Include a segment results view, distinguish synthetic from real evidence, and dry-run with fixtures. Ask the human to review and apply any external change. Report store load counts separately from any reply-test evidence.
 
 ### 8. Read
 
 > Read [approved evidence] by segment and message angle. Separate qualified positives, objections to the premise, objections to the offer, and product blocks; exclude internal and synthetic replies from market results. Show denominators and evidence gaps, then recommend the next segment x message bet or the cheapest useful check. If the sample is too small, report insufficient evidence; do not declare a winner.
 
-All SQL lives in [db/migrations/](db/migrations/), numbered and append-only: [001_replies.sql](db/migrations/001_replies.sql) (P1 replies table), [002_segment_store.sql](db/migrations/002_segment_store.sql) (P2 segment store, independent of the replies table) and [003_audit_timestamps.sql](db/migrations/003_audit_timestamps.sql) (`raw_json`, `loaded_at`, `updated_at` on every table) and [004_replies_natural_key.sql](db/migrations/004_replies_natural_key.sql) (`replies.source_message_id` + unique index, so the Worker upserts instead of duplicating). Apply them in order; never edit an applied one, append `005_…` instead. The P2 loaders are public and config-driven; their inputs (CSV rows, copy drafts) stay local and gitignored.
+All SQL lives in [db/migrations/](db/migrations/), numbered and append-only: [001_replies.sql](db/migrations/001_replies.sql) (the reply test's replies table), [002_segment_store.sql](db/migrations/002_segment_store.sql) (the segment store, independent of the replies table) and [003_audit_timestamps.sql](db/migrations/003_audit_timestamps.sql) (`raw_json`, `loaded_at`, `updated_at` on every table) and [004_replies_natural_key.sql](db/migrations/004_replies_natural_key.sql) (`replies.source_message_id` + unique index, so the Worker upserts instead of duplicating). Apply them in order; never edit an applied one, append `005_…` instead. The store loaders are public and config-driven; their inputs (CSV rows, copy drafts) stay local and gitignored.
 
-### Run the P2 loaders
+### Load the store
 
 ```bash
 npm install
@@ -81,7 +122,7 @@ docs/              API references (loopster, smartlead, supabase, slack) + dated
 scripts/           p2-load.mjs, p2-loopster.mjs, lib/ (config, runner), tests
 skills/            company-intel, pocket, loopster-build
 research/loopster/ historical evidence and drafts (read-only)
-worker/            P1 reply Worker (see worker/README.md)
+worker/            reply-test Worker (see worker/README.md)
   src/config.ts      every tunable default in one place (limits, table name)
   config/            drafts.example.json, intents.example.json (draft copy + intent phrases)
   wrangler.jsonc     vars with the same defaults; KV id, CAMPAIGNS, SENDER_SIGNATURE are placeholders
@@ -92,26 +133,3 @@ logs/              cursors and per-row error logs (gitignored)
 API references: [Loopster](docs/loopster-api-reference.md), [Smartlead](docs/smartlead-api-reference.md), [Supabase](docs/supabase-api-reference.md), [Slack webhooks](docs/slack-api-reference.md). Build log: [3 Dec 2026](docs/2026-12-03-ignite-build-log.md).
 
 The Worker code is tracked in this repo; its run-specific values (KV id, campaign ids, signature, draft copy, secrets) are placeholders or example files, and the filled copies (`.dev.vars`, `.env.local`) are gitignored. This handoff is not a deployable demo: configure your own Worker or obtain explicit approval to release the private-derived runtime, and review test-only campaign selection and data retention before deploying.
-
-## 18 guesses -> 3 built -> the rest ready to test
-
-“Built” means build-track outputs, not production campaigns. The remaining guesses are documented as pocket cards or backlog; not all are ready. For example, the Explorium/Vibe pockets are **NO**, and project-based RevOps and calling teams are **NOT TESTED**.
-
-| Build track | Recorded handoff |
-| --- | --- |
-| Hands-on VC funds (lead) | The offer: a target-account list for one portfolio company. Matching accounts to the fund’s network for warm intros was not built. Of 100 funds loaded, 91 passed the free gates. The trigger test failed, so the ranked Top 20, portfolio-company selection, and target-account list were not ready at that snapshot. |
-| Search firms × executive departures (8-K) | Evidence handoff and outreach drafts; no completed Loopster workflow at handoff. |
-| Independent benefits brokers (Form 5500) | Evidence handoff and outreach drafts; no completed Loopster workflow at handoff. |
-
-Read the [thesis](research/loopster/thesis.md), [VC campaign plan](research/loopster/vc-funds/PLAN.md), [pocket handover index](research/loopster/pocket/handover-index.md), and [historical copy drafts](research/loopster/vc-funds/copy.md).
-
-## How we ran it on Loopster
-
-3 Dec 2026, BRT. No emails went to prospects.
-
-- **11:12:** VC research was ready. **12:45:** Search-firm and broker evidence handoffs were ready. **13:00:** Planned kickoff for List and Copy.
-- **14:45:** Missed the reply proof gate. Script/demo prep (**15:00**), recording (**15:30**), and submission (**16:30**) were planned, not confirmed.
-- **15:07 and 15:10:** One test email went to each of two internal inboxes.
-- **After 15:11:** With the proof gate missed and no real reply yet, a script posted a labeled synthetic fallback in Slack.
-- **16:04:41:** A real internal reply proved the full path: Smartlead → Worker → Slack, with an unsent reply draft and a Supabase reply row.
-- **Separate P2 run log:** A partial load recorded 20 accounts across search firms and benefits brokers, plus 38 draft messages. VC messages were loaded, but no VC accounts were. At another checkpoint, TLS certificate verification blocked the loader.
