@@ -1,0 +1,21 @@
+{
+  "name": "reply-to-slack",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sequencer reply webhook -> Slack with the reply and a drafted answer, plus an optional Supabase row.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "dry": "wrangler deploy --dry-run --outdir .wrangler/dry"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250109.0",
+    "typescript": "^5.7.3",
+    "wrangler": "^3.99.0"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}

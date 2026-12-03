@@ -1,0 +1,15 @@
+{
+  // The KV namespace id and campaign ids below come from YOUR OWN account.
+  // Create the namespace with `wrangler kv namespace create REPLIES_KV`, then paste its id here.
+  // CAMPAIGNS maps your sequencer's campaign id -> name + segment.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "reply-to-slack",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-01-15",
+  "observability": { "enabled": true },
+  "kv_namespaces": [{ "binding": "REPLIES_KV", "id": "<your-kv-id>" }],
+  "vars": {
+    "CAMPAIGNS": "{\"<your-campaign-id>\":{\"name\":\"<your campaign name>\",\"segment\":\"<your-segment>\"}}",
+    "SENDER_SIGNATURE": "<your-name>"
+  }
+}

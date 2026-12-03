@@ -15,9 +15,6 @@ runs/
 # Private loader inputs (CSV rows with people) stay local.
 /inputs/
 /copy/
-# P1 runtime stays local until release rights and test-only scoping are confirmed.
-/worker/*
-!/worker/migrations/
 
 # Generated dependencies and local runtime state.
 node_modules/
@@ -26,3 +23,4 @@ node_modules/
 supabase/.temp/
 .secrets.local.json
 .env.local
+!worker/.env.example
