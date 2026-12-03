@@ -1,0 +1,65 @@
+{
+  "stage": "p2-loopster",
+  "copy_dir": "copy",
+  "logs_dir": "logs",
+  "local_stage_config": "config/p2-load.json",
+  "retry": { "retries": 3, "backoff_ms": 500 },
+  "db": { "required_tables": ["accounts", "people", "lists", "messages"], "connect_timeout_ms": 12000 },
+  "segment": "hands_on_gtm_funds",
+  "lane": "source_evidence",
+  "loopster": {
+    "workbook_id": "<workbook id from GET /workbooks>",
+    "list_table_id": "<saved list table id>",
+    "people_table_id": "<saved people table id>",
+    "page_size": 50,
+    "max_pages": 20,
+    "timeout_ms": 20000,
+    "expected_rows": { "list": null, "people": null },
+    "list_columns": {
+      "name": "Fund",
+      "domain": "Domain",
+      "source_tag": "Source tag",
+      "free_score": "Free score",
+      "fit_pass": "[O] Fit pass",
+      "our_score": "[O] Our score",
+      "alt_score": "[O] Alt score"
+    },
+    "people_columns": {
+      "domain": "[O] Company domain",
+      "first_name": "First name",
+      "last_name": "Last name",
+      "title": "Job title",
+      "pick": "[O] Pick"
+    }
+  },
+  "list": {
+    "list_name": "loopster_qualified_accounts",
+    "score_label": "loopster_free_score_preliminary",
+    "score_meaning": "free SEC/homepage fit score, not a completed trigger rank",
+    "our_score_status": "preliminary source value; triggers were not built/validated for this dataset"
+  },
+  "people": {
+    "source_name": "Loopster saved contacts",
+    "missing_role": "current title not supplied in saved pick",
+    "pick_values": { "p1": 1, "p2": 2 }
+  },
+  "copy": {
+    "files": [
+      {
+        "path": "vc-funds/copy.md",
+        "segment": "hands_on_gtm_funds",
+        "angle_map": { "A": "network_reach", "B": "one_team_many_lists", "C": "platform_outcomes", "default": "network_reach" }
+      },
+      {
+        "path": "pocket/c/copy-pick2.md",
+        "segment": "exec_search",
+        "angle_map": { "default": "filing_week" }
+      }
+    ],
+    "section_segments": [
+      { "heading": "Search firms × executives leaving public companies", "segment": "exec_search", "angle": "filing_week" },
+      { "heading": "Independent benefits brokers × the federal plan file", "segment": "independent_benefits_brokers", "angle": "filing_person" }
+    ],
+    "linkedin": { "first_day_by_slot": { "1": 1, "2": 3 }, "followup_gap_days": 3 }
+  }
+}

@@ -1,15 +1,37 @@
 {
-  // The KV namespace id and campaign ids below come from YOUR OWN account.
-  // Create the namespace with `wrangler kv namespace create REPLIES_KV`, then paste its id here.
-  // CAMPAIGNS maps your sequencer's campaign id -> name + segment.
+  // Everything below that names YOUR run is a placeholder. Fill it from your own accounts; the
+  // defaults for every other var are in src/config.ts (keep the two in step).
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "reply-to-slack",
   "main": "src/index.ts",
   "compatibility_date": "2025-01-15",
   "observability": { "enabled": true },
+  // KV id: from `npx wrangler kv namespace create REPLIES_KV` on your Cloudflare account.
   "kv_namespaces": [{ "binding": "REPLIES_KV", "id": "<your-kv-id>" }],
   "vars": {
+    // CAMPAIGNS: your sequencer's campaign ids (Smartlead: the number in the campaign URL, or
+    // GET /api/v1/campaigns) -> name + segment, plus an optional "list" object per campaign.
     "CAMPAIGNS": "{\"<your-campaign-id>\":{\"name\":\"<your campaign name>\",\"segment\":\"<your-segment>\"}}",
-    "SENDER_SIGNATURE": "<your-name>"
+    // SENDER_SIGNATURE: the name that signs the drafted answers (yours).
+    "SENDER_SIGNATURE": "<your-name>",
+    // Optional, not set here: CALENDAR_LINK (your booking link), DRAFT_TEMPLATES (JSON, shape of
+    // config/drafts.example.json), INTENT_PHRASES (JSON, shape of config/intents.example.json).
+    // Unset = the example files. Secrets (WEBHOOK_TOKEN, SLACK_WEBHOOK_URL, SUPABASE_URL,
+    // SUPABASE_SERVICE_ROLE_KEY) go through `wrangler secret put`, never here.
+
+    // Limits: same values as DEFAULTS in src/config.ts.
+    "MAX_BODY_BYTES": "262144",
+    "DEDUPE_TTL_DAYS": "7",
+    "DROPPED_KEYS_MAX": "40",
+    "AUTOREPLY_EXCERPT_CHARS": "200",
+    "SHORT_REPLY_WORDS": "12",
+    "SLACK_WHO_CHARS": "120",
+    "SLACK_SUBJECT_CHARS": "120",
+    "SLACK_META_CHARS": "2900",
+    "SLACK_BODY_CHARS": "2200",
+    "SLACK_DRAFT_CHARS": "2600",
+    "SLACK_NOTES_CHARS": "2900",
+    // Table the reply rows go to (db/migrations/001_replies.sql creates `replies`).
+    "SUPABASE_REPLIES_TABLE": "replies"
   }
 }

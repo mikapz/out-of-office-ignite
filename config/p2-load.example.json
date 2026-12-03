@@ -1,0 +1,42 @@
+{
+  "stage": "p2-load",
+  "source_dir": "inputs",
+  "logs_dir": "logs",
+  "retry": { "retries": 3, "backoff_ms": 500 },
+  "db": { "required_tables": ["accounts", "people", "lists"], "connect_timeout_ms": 12000 },
+  "defaults": {
+    "lane": "source_evidence",
+    "list_name": "primary_qualifying_account",
+    "score_label": "source_score",
+    "signal_type": "primary_source_evidence",
+    "missing_role": "role not supplied"
+  },
+  "columns": {
+    "company": "company",
+    "domain": "domain",
+    "description": "the true thing",
+    "source": "source",
+    "date": "date",
+    "person_1_name": "person_1_name",
+    "person_2_name": "person_2_name",
+    "person_1_role": "person 1 role",
+    "person_2_role": "person 2 role",
+    "score": ["free score", "Free score", "score"]
+  },
+  "segments": [
+    {
+      "key": "exec_search",
+      "file": "P03a-ten-v2.csv",
+      "angles": ["filing_week"],
+      "trust_source_date": true,
+      "role_slot_labels": null
+    },
+    {
+      "key": "independent_benefits_brokers",
+      "file": "P04-ten.csv",
+      "angles": ["filing_person"],
+      "trust_source_date": false,
+      "role_slot_labels": { "1": "owner/principal", "2": "bd/new-business" }
+    }
+  ]
+}

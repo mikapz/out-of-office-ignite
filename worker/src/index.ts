@@ -12,9 +12,9 @@ import { draftAnswer, type Draft, type ListDelivery } from './draft';
 import { postReply } from './slack';
 import { saveReply, type SavedReply } from './supabase';
 import { stripQuoted } from './text';
+import { loadConfig, KV_KEY_MAX_CHARS, type Config } from './config';
 
-const DAY = 86400;
-const MAX_BODY = 256 * 1024;
+const DAY = 86400; // seconds
 
 const log = (evt: string, data: Record<string, unknown> = {}) => console.log(JSON.stringify({ evt, ...data }));
 
@@ -64,7 +64,7 @@ export default {
       if (parts[0] === 'hook' && parts.length === 2) {
         if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
         if (!safeEqual(parts[1], env.WEBHOOK_TOKEN)) return notFound();
-        return await handleHook(request, env);
+        return await handleHook(request, env, loadConfig(env));
       }
 
       if (request.method !== 'GET') return notFound();
@@ -101,11 +101,11 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
-async function readJsonObject(request: Request): Promise<Record<string, unknown> | Response> {
+async function readJsonObject(request: Request, maxBytes: number): Promise<Record<string, unknown> | Response> {
   const len = Number(request.headers.get('content-length') ?? 0);
-  if (len > MAX_BODY) return new Response('Too large', { status: 413 });
+  if (len > maxBytes) return new Response('Too large', { status: 413 });
   const body = await request.text();
-  if (body.length > MAX_BODY) return new Response('Too large', { status: 413 });
+  if (body.length > maxBytes) return new Response('Too large', { status: 413 });
   try {
     const parsed: unknown = JSON.parse(body);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
@@ -115,8 +115,8 @@ async function readJsonObject(request: Request): Promise<Record<string, unknown>
   }
 }
 
-async function handleHook(request: Request, env: Env): Promise<Response> {
-  const payload = await readJsonObject(request);
+async function handleHook(request: Request, env: Env, cfg: Config): Promise<Response> {
+  const payload = await readJsonObject(request, cfg.limits.MAX_BODY_BYTES);
   if (payload instanceof Response) return payload;
 
   // Key names only, never values: this is how you find out a provider changed its payload.
@@ -134,19 +134,19 @@ async function handleHook(request: Request, env: Env): Promise<Response> {
     // A reply we refuse to post is a reply someone will assume never arrived. Record it: /health
     // shows the last one and the count, with key names only, so a mis-set CAMPAIGNS or a changed
     // payload is visible instead of silent.
-    const dropped = { at: new Date().toISOString(), campaign: reply.campaignId, keys: keys.slice(0, 40) };
+    const dropped = { at: new Date().toISOString(), campaign: reply.campaignId, keys: keys.slice(0, cfg.limits.DROPPED_KEYS_MAX) };
     await env.REPLIES_KV.put('meta:dropped:last', JSON.stringify(dropped));
     await env.REPLIES_KV.put('meta:dropped:count', String(Number((await env.REPLIES_KV.get('meta:dropped:count')) ?? 0) + 1));
     log('ignored_campaign', { campaign: reply.campaignId, keys: keys.length });
     return json({ ok: true, ignored: 'campaign not listed', campaign: reply.campaignId });
   }
-  return await processReply(reply, campaign, env);
+  return await processReply(reply, campaign, env, cfg);
 }
 
-async function processReply(reply: Reply, campaign: CampaignInfo, env: Env): Promise<Response> {
+async function processReply(reply: Reply, campaign: CampaignInfo, env: Env, cfg: Config): Promise<Response> {
   // Same reply delivered twice (webhook retry): answer 200 and stop.
   const dedupe = reply.dedupeKey ?? `h:${await sha256Hex([reply.leadId, reply.emails.join(','), reply.time, reply.text].join('|'))}`;
-  const seenKey = `seen:${dedupe.slice(0, 400)}`;
+  const seenKey = `seen:${dedupe.slice(0, KV_KEY_MAX_CHARS)}`;
   if (await env.REPLIES_KV.get(seenKey)) return json({ ok: true, duplicate: true });
 
   const stripped = stripQuoted(reply.text);
@@ -156,6 +156,10 @@ async function processReply(reply: Reply, campaign: CampaignInfo, env: Env): Pro
     signature: env.SENDER_SIGNATURE ?? '',
     calendarLink: env.CALENDAR_LINK ?? '',
     list: campaign.list,
+    templates: cfg.drafts,
+    rules: cfg.rules,
+    autoreplyExcerptChars: cfg.limits.AUTOREPLY_EXCERPT_CHARS,
+    shortReplyWords: cfg.limits.SHORT_REPLY_WORDS,
   });
 
   const receivedAt = reply.time && !Number.isNaN(Date.parse(reply.time)) ? new Date(reply.time).toISOString() : new Date().toISOString();
@@ -167,13 +171,14 @@ async function processReply(reply: Reply, campaign: CampaignInfo, env: Env): Pro
     subject: reply.subject,
     body,
     drafted_answer: draft.text || null,
-    raw: JSON.stringify(reply.raw),
+    raw: reply.raw, // an object, so the jsonb column holds JSON, not a JSON string
+    source_message_id: reply.messageId,
   };
 
   // Supabase first, so a row exists even if Slack is down. Failure never blocks the ping.
   let saved: SavedReply = { ok: false, skipped: true };
   try {
-    saved = await saveReply(env, record);
+    saved = await saveReply(env, cfg.repliesTable, record);
   } catch (e) {
     log('supabase_failed', { message: e instanceof Error ? e.message : String(e) });
     saved = { ok: false, error: e instanceof Error ? e.message : String(e) };
@@ -191,12 +196,13 @@ async function processReply(reply: Reply, campaign: CampaignInfo, env: Env): Pro
       subject: reply.subject,
       body,
       draft: draft.text,
+      draftSlack: draft.slackText,
       intent: draft.intent,
       confidence: draft.confidence,
       notes: draft.notes,
       replyUrl: reply.appUrl,
       saved,
-    });
+    }, cfg.limits);
   } catch (e) {
     slackOk = false;
     log('slack_failed', { message: e instanceof Error ? e.message : String(e) });
@@ -207,7 +213,7 @@ async function processReply(reply: Reply, campaign: CampaignInfo, env: Env): Pro
     return new Response('Slack failed', { status: 500 }); // no dedupe write: a retry gets through
   }
 
-  await env.REPLIES_KV.put(seenKey, '1', { expirationTtl: 7 * DAY });
+  await env.REPLIES_KV.put(seenKey, '1', { expirationTtl: cfg.limits.DEDUPE_TTL_DAYS * DAY });
   await env.REPLIES_KV.put('meta:count', String(Number((await env.REPLIES_KV.get('meta:count')) ?? 0) + 1));
 
   log('reply_pinged', {

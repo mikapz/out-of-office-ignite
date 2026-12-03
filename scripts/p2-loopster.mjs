@@ -1,81 +1,73 @@
+// P2 combined loader: Loopster saved list + contacts (GET-only), the local segment CSVs, and the copy drafts.
+// Run-specific values live in config/p2-loopster.json (copy the .example); LOOPSTER_API_BASE / LOOPSTER_API_KEY
+// and the Supabase connection come from env (.env.template).
+//
+//   node scripts/p2-loopster.mjs                    # dry run: reads sources, streams + counts, writes nothing
+//   node scripts/p2-loopster.mjs --apply --confirm-exact-datasets [--offset N] [--limit N] [--resume] [--config FILE]
+//
+// Loopster reads are GET-only and verified free (wallet + record counters must not move) before any write.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { parseEnv } from 'node:util';
-import { Client } from 'pg';
-
-const ROOT = path.resolve(import.meta.dirname, '..');
-const API_BASE = 'https://app.loopster.ai/api/v1';
-const SEGMENT = 'hands_on_gtm_funds';
-const cli = process.argv.slice(2);
-const cliValue = (name) => { const i = cli.indexOf(`--${name}`); return i < 0 ? null : cli[i + 1]; };
-const privateEnvPath = () => process.env.P2_ENV_FILE || cliValue('env') || path.join(ROOT, '.env');
-const sourceDir = () => process.env.P2_SOURCE_DIR || cliValue('source-dir') || path.join(ROOT, 'inputs');
-const copyDir = () => process.env.P2_COPY_DIR || cliValue('copy-dir') || path.join(ROOT, 'copy');
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+import { loadConfig, loadEnv, parseFlags, resolvePath } from './lib/config.mjs';
+import { getJson, runUnits, connectDb } from './lib/run.mjs';
 
 const uuid = (...parts) => {
   const b = crypto.createHash('sha256').update(parts.join('\0')).digest().subarray(0, 16);
   b[6] = (b[6] & 0x0f) | 0x50; b[8] = (b[8] & 0x3f) | 0x80;
   const x = b.toString('hex');
-  return `${x.slice(0,8)}-${x.slice(8,12)}-${x.slice(12,16)}-${x.slice(16,20)}-${x.slice(20)}`;
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
 };
-const error = (message) => { throw new Error(message); };
+const fail = (message) => { throw new Error(message); };
 
-export function normalizeAccountRow(tableId, row) {
+export function normalizeAccountRow(cfg, tableId, row) {
   const domain = String(row.domain || '').trim().toLowerCase();
-  if (!domain || /[\s/@?#]/.test(domain)) error('Invalid saved Loopster account domain');
-  const segment = SEGMENT;
+  if (!domain || /[\s/@?#]/.test(domain)) fail('Invalid saved Loopster account domain');
+  const segment = cfg.segment;
   const id = uuid('account', segment, domain);
   const scoreRaw = row.free_score;
   const score = scoreRaw === '' || scoreRaw == null || !Number.isFinite(Number(scoreRaw)) ? null : Number(scoreRaw);
   const idLabel = `${tableId}:${row.source_row_id}`;
   return {
     account: {
-      id, segment, lane: 'source_evidence', name: String(row.name || '').trim(), domain,
+      id, segment, lane: cfg.lane, name: String(row.name || '').trim(), domain,
       description: null, evidence_source: String(row.source_tag || '').trim() || null,
       source_date_text: null, source_date: null,
-      raw_json: {
-        source: 'Loopster saved list table',
-        loopster_source_row_id: idLabel,
-        fit_pass: row.fit_pass || null,
-        our_score: row.our_score ?? null,
-        our_score_status: 'preliminary source value; Triggers were not built/validated for this dataset',
-        thais_score: row.thais_score ?? null,
-      },
+      raw_json: { source: 'Loopster saved list table', loopster_source_row_id: idLabel, fit_pass: row.fit_pass || null,
+        our_score: row.our_score ?? null, our_score_status: cfg.list.our_score_status ?? null, alt_score: row.alt_score ?? null },
     },
     list: {
-      id: uuid('list', segment, domain, 'qualify'), account_id: id, segment, lane: 'source_evidence',
-      list_name: 'loopster_qualified_accounts', score,
-      score_label: score === null ? null : 'loopster_free_score_preliminary',
-      source_row_id: idLabel,
-      raw_json: {
-        score_meaning: 'free SEC/homepage fit score, not completed hands-on-GTM trigger rank',
-        source_tag: row.source_tag || null,
-        score_status: score === null ? 'not provided' : 'partial screening score; not final campaign score',
-      },
+      id: uuid('list', segment, domain, 'qualify'), account_id: id, segment, lane: cfg.lane,
+      list_name: cfg.list.list_name, score, score_label: score === null ? null : cfg.list.score_label, source_row_id: idLabel,
+      raw_json: { score_meaning: cfg.list.score_meaning ?? null, source_tag: row.source_tag || null,
+        score_status: score === null ? 'not provided' : 'partial screening score; not final campaign score' },
     },
   };
 }
 
-export function normalizePeopleRow(row, accountIdByDomain) {
+export function normalizePeopleRow(cfg, row, accountIdByDomain) {
   const name = [row.first_name, row.last_name].filter(Boolean).join(' ').trim();
   const domain = String(row.domain || '').trim().toLowerCase();
   const account_id = accountIdByDomain.get(domain);
-  if (!account_id) error('Saved Loopster contact did not match an account in its domain');
-  const slot = row.pick === 'p1' ? 1 : row.pick === 'p2' ? 2 : null;
-  if (!slot) error('Saved Loopster contact was not explicitly selected as p1 or p2');
+  if (!account_id) fail('Saved Loopster contact did not match an account in its domain');
+  const slot = cfg.people.pick_values[row.pick] ?? null;
+  if (!slot) fail(`Saved Loopster contact was not explicitly selected as one of ${Object.keys(cfg.people.pick_values).join('/')}`);
   return {
-    id: uuid('person', SEGMENT, domain, String(slot)), account_id, segment: SEGMENT,
-    lane: 'source_evidence', person_slot: slot, full_name: name || null,
-    role: String(row.title || '').trim() || 'current title not supplied in saved pick',
-    email: null, source_name: 'Loopster saved contacts',
+    id: uuid('person', cfg.segment, domain, String(slot)), account_id, segment: cfg.segment,
+    lane: cfg.lane, person_slot: slot, full_name: name || null,
+    role: String(row.title || '').trim() || cfg.people.missing_role,
+    email: null, source_name: cfg.people.source_name,
     raw_json: { loopster_saved_person_row_id: row.source_row_id, email_lookup_status: 'not run; no addresses provided' },
   };
 }
 
-function parseInlineCopy(file, segment, angleMap) {
-  const text = fs.readFileSync(file, 'utf8');
-  const lines = text.split(/\r?\n/);
+function parseInlineCopy(file, fileCfg, copyCfg) {
+  const { segment, angle_map: angleMap } = fileCfg;
+  const sections = copyCfg.section_segments.map((s) => ({ ...s, re: new RegExp(`^##\\s+${s.heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i') }));
+  const li = copyCfg.linkedin;
+  const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
   const messages = [];
   let angle = null, role = null, slot = null, step = null, day = null, subject = null, currentSegment = segment, inBody = false, inLinkedin = false, body = [];
   const flush = () => {
@@ -89,47 +81,40 @@ function parseInlineCopy(file, segment, angleMap) {
     subject = null; inBody = false; body = [];
   };
   for (const line of lines) {
-    const vcAngle = line.match(/^## Angle ([ABC])\s*·/i);
-    const pickAngle = line.match(/^##\s+(Search firms × executives leaving public companies|Independent benefits brokers × the federal plan file)/i);
-    if (vcAngle) { flush(); angle = angleMap[vcAngle[1]] || vcAngle[1]; inLinkedin = false; continue; }
-    if (pickAngle) {
-      flush();
-      currentSegment = pickAngle[1].startsWith('Search') ? 'exec_search' : 'independent_benefits_brokers';
-      angle = currentSegment === 'exec_search' ? 'filing_week' : 'filing_person';
-      inLinkedin = false;
-      continue;
-    }
+    const letterAngle = line.match(/^## Angle ([A-Z])\s*·/i);
+    const section = sections.find((s) => s.re.test(line));
+    if (letterAngle) { flush(); angle = angleMap[letterAngle[1]] || letterAngle[1]; inLinkedin = false; continue; }
+    if (section) { flush(); currentSegment = section.segment; angle = section.angle; inLinkedin = false; continue; }
     if (/^## LinkedIn\b/.test(line)) { flush(); inLinkedin = true; continue; }
-    if (inLinkedin && /^\|\s*[ABC]\s*\|/.test(line)) {
+    if (inLinkedin && /^\|\s*[A-Z]\s*\|/.test(line)) {
       const cells = line.split('|').slice(1, -1).map((x) => x.trim());
       const letter = cells[0]; const selectedAngle = angleMap[letter] || letter;
-      for (const slot of [1, 2]) {
+      for (const s of [1, 2]) {
         const content = (cells[1] || '').replace(/\s*\*\([^*]*\)\*\s*$/, '').replace(/^\*|\*$/g, '').trim();
         const followup = (cells[2] || '').replace(/^\*|\*$/g, '').trim();
-        const dayOne = slot === 1 ? 1 : 3, dayNext = dayOne + 3;
-        if (content) messages.push({ segment, lane: `draft_copy_person_${slot}`, message_type: 'linkedin_connection', angle: selectedAngle,
-          recipient_role: `person ${slot} (role from copy table)`, sequence_step: 1, send_day: dayOne,
+        const dayOne = li.first_day_by_slot[String(s)]; const dayNext = dayOne + li.followup_gap_days;
+        if (content) messages.push({ segment, lane: `draft_copy_person_${s}`, message_type: 'linkedin_connection', angle: selectedAngle,
+          recipient_role: `person ${s} (role from copy table)`, sequence_step: 1, send_day: dayOne,
           subject: `LinkedIn connection · ${letter}`, body: content, is_draft: true,
           raw_json: { source_file: path.basename(file), source_control: 'unsent draft' } });
-        if (followup) messages.push({ segment, lane: `draft_copy_person_${slot}`, message_type: 'linkedin_message', angle: selectedAngle,
-          recipient_role: `person ${slot} (role from copy table)`, sequence_step: 2, send_day: dayNext,
+        if (followup) messages.push({ segment, lane: `draft_copy_person_${s}`, message_type: 'linkedin_message', angle: selectedAngle,
+          recipient_role: `person ${s} (role from copy table)`, sequence_step: 2, send_day: dayNext,
           subject: `LinkedIn accepted · ${letter}`, body: followup, is_draft: true,
           raw_json: { source_file: path.basename(file), source_control: 'conditional unsent draft' } });
       }
       continue;
     }
-    const heading = line.match(/^###\s*(?:(?:[ABC]|P(?:03a|04))\s*·\s*)?person\s+([12])(?:\s*\(([^)]+)\))?\s*·\s*(Email\s+(\d+)\s*\(day\s+(\d+)(?:,[^)]+)?\)|referral note[^,]*,\s*day\s+(\d+))/i);
+    // "### [X · ]person N (role) · Email N (day N)" or "### person N · referral note ..., day N"
+    const heading = line.match(/^###\s*(?:[A-Za-z0-9]+\s*·\s*)?person\s+([12])(?:\s*\(([^)]+)\))?\s*·\s*(Email\s+(\d+)\s*\(day\s+(\d+)(?:,[^)]+)?\)|referral note[^,]*,\s*day\s+(\d+))/i);
     if (heading) {
       flush(); slot = Number(heading[1]); role = heading[2]?.trim() || `person_${slot}`;
       step = /referral note/i.test(heading[3]) ? 0 : Number(heading[4]);
       day = Number(heading[6] || heading[5]) || null;
-      if (!angle && segment !== SEGMENT) angle = segment === 'exec_search' ? 'filing_week' : 'filing_person';
       continue;
     }
     if (/^Subject:\s*/i.test(line)) { subject = line.replace(/^Subject:\s*/i, '').trim(); continue; }
     if (line.trim() === '```') {
-      if (!inBody) { body = []; inBody = true; }
-      else flush();
+      if (!inBody) { body = []; inBody = true; } else flush();
       continue;
     }
     if (inBody) body.push(line);
@@ -138,48 +123,29 @@ function parseInlineCopy(file, segment, angleMap) {
   return messages;
 }
 
-export function loadCopy() {
-  const vcMap = { A: 'network_reach', B: 'one_team_many_lists', C: 'platform_outcomes', default: 'network_reach' };
-  return [
-    ...parseInlineCopy(path.resolve(copyDir(), 'vc-funds', 'copy.md'), SEGMENT, vcMap),
-    ...parseInlineCopy(path.resolve(copyDir(), 'pocket', 'c', 'copy-pick2.md'), 'exec_search', { default: 'filing_week' }),
-  ];
+export const copyDir = (cfg, flags = parseFlags()) => process.env.P2_COPY_DIR || flags.value('copy-dir') || resolvePath(cfg.copy_dir);
+
+export function loadCopy({ cfg = loadConfig('p2-loopster'), dir = copyDir(cfg) } = {}) {
+  return cfg.copy.files.flatMap((f) => parseInlineCopy(path.resolve(dir, f.path), f, cfg.copy));
 }
 
-function privateConfig() {
-  const envFile = privateEnvPath();
-  if (!fs.existsSync(envFile)) error('The environment file supplied by the operator could not be read');
-  const env = parseEnv(fs.readFileSync(envFile, 'utf8'));
-  const key = process.env.LOOPSTER_SIJA_KEY || env.LOOPSTER_SIJA_KEY || process.env.LOOPSTER_API_KEY || env.LOOPSTER_API_KEY;
-  if (!key) error('Set a read-authorized Loopster key in the selected operator environment file');
-  const dbRaw = process.env.SUPABASE_IGNITE_DB_URL || env.SUPABASE_IGNITE_DB_URL;
-  const apiRaw = process.env.SUPABASE_IGNITE_URL || env.SUPABASE_IGNITE_URL;
-  if (!dbRaw || !apiRaw) error('Set SUPABASE_IGNITE_DB_URL and SUPABASE_IGNITE_URL in the operator environment');
-  const db = new URL(dbRaw), api = new URL(apiRaw), projectRef = api.hostname.split('.')[0];
-  if (decodeURIComponent(db.username) !== `postgres.${projectRef}` || !db.hostname.endsWith('.pooler.supabase.com')) error('The database URL does not match the supplied project URL');
-  const workbookId = process.env.P2_LOOPSTER_WORKBOOK_ID || env.P2_LOOPSTER_WORKBOOK_ID || cliValue('workbook-id');
-  const listId = process.env.P2_LOOPSTER_LIST_TABLE_ID || env.P2_LOOPSTER_LIST_TABLE_ID || cliValue('list-table-id');
-  const peopleId = process.env.P2_LOOPSTER_PEOPLE_TABLE_ID || env.P2_LOOPSTER_PEOPLE_TABLE_ID || cliValue('people-table-id');
-  if (!workbookId || !listId || !peopleId) error('Supply the source workbook, list table, and people table IDs from the authorized workspace');
-  return { key, db, projectRef, workbookId, listId, peopleId, caPath: process.env.SUPABASE_IGNITE_POOLER_CA || env.SUPABASE_IGNITE_POOLER_CA || null };
+function loopsterEnv(env) {
+  const base = env('LOOPSTER_API_BASE'); const key = env('LOOPSTER_API_KEY');
+  if (!base || !key) fail('Set LOOPSTER_API_BASE and a read-authorized LOOPSTER_API_KEY (see .env.template)');
+  return { base: base.replace(/\/$/, ''), key };
 }
 
-async function request(key, route) {
-  const res = await fetch(`${API_BASE}${route}`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20000) });
-  if (!res.ok) throw new Error(`Loopster read returned HTTP ${res.status}`);
-  return res.json();
-}
-async function readTable(key, tableId) {
-  const definition = await request(key, `/tables/${tableId}`);
+async function readTable(api, cfg, tableId) {
+  const lp = cfg.loopster; const opts = { timeout_ms: lp.timeout_ms, retry: cfg.retry };
+  const definition = await getJson(api.base, `/tables/${tableId}`, api.key, opts);
   const table = definition.table;
-  if (!table?.id || table.id !== tableId || table.autoplay !== false) error('The saved Loopster source table failed its identity/manual-run check');
+  if (!table?.id || table.id !== tableId || table.autoplay !== false) fail('The saved Loopster source table failed its identity/manual-run check');
   const columns = new Map(table.columns.map((c) => [c.header, c.id]));
-  const rows = [];
-  let page = 1, total = null;
+  const rows = []; let page = 1, total = null;
   while (true) {
-    if (page > 20) error('Loopster saved-row pagination exceeded the bounded read');
-    const envelope = await request(key, `/tables/${tableId}/rows?limit=50&page=${page}`);
-    if (!envelope.success || !Array.isArray(envelope.rows)) error('Loopster saved rows returned an unexpected response shape');
+    if (page > lp.max_pages) fail('Loopster saved-row pagination exceeded config loopster.max_pages');
+    const envelope = await getJson(api.base, `/tables/${tableId}/rows?limit=${lp.page_size}&page=${page}`, api.key, opts);
+    if (!envelope.success || !Array.isArray(envelope.rows)) fail('Loopster saved rows returned an unexpected response shape');
     total = envelope.pagination?.total;
     rows.push(...envelope.rows.map((r) => ({ source_row_id: r.id, cells: r.cells || {} })));
     if (!envelope.pagination?.hasMore) break;
@@ -188,139 +154,74 @@ async function readTable(key, tableId) {
   return { table, columns, rows, total };
 }
 
-export async function readApprovedLoopsterSources() {
-  const { key, workbookId, listId, peopleId } = privateConfig();
-  const before = await request(key, '/wallet');
-  const beforeState = { wallet: before.balance?.spendableUsd, records: before.jobs?.left, apiRecords: before.jobs?.apiLeftToday };
-  const workbooks = await request(key, '/workbooks');
-  const workbook = workbooks.workbooks?.find((x) => x.id === workbookId);
-  if (!workbook || !workbook.tableIds?.includes(listId) || !workbook.tableIds?.includes(peopleId)) error(`Source workbook membership check failed (workbook=${Boolean(workbook)}, list=${Boolean(workbook?.tableIds?.includes(listId))}, people=${Boolean(workbook?.tableIds?.includes(peopleId))}, workbook_count=${workbooks.workbooks?.length ?? -1}, cli_workbook=${workbookId === cliValue('workbook-id')}, cli_list=${listId === cliValue('list-table-id')}, cli_people=${peopleId === cliValue('people-table-id')})`);
-  const [funds, people] = await Promise.all([readTable(key, listId), readTable(key, peopleId)]);
-  if (funds.total !== 91 || funds.rows.length !== funds.total) error('Saved VC list source is not the expected fully-read 91-row set');
-  if (people.total !== 2 || people.rows.length !== 2) error('Saved contact source does not match the two requested scoped picks');
-  const after = await request(key, '/wallet');
-  const afterState = { wallet: after.balance?.spendableUsd, records: after.jobs?.left, apiRecords: after.jobs?.apiLeftToday };
-  if (JSON.stringify(beforeState) !== JSON.stringify(afterState)) error('Loopster wallet or record counters changed during this GET-only read; stopped before any Supabase write');
-  const value = (table, row, header) => { const c = table.columns.get(header); return c ? row.cells[c] : null; };
-  const accounts = [], lists = [], accountIdByDomain = new Map();
-  for (const r of funds.rows) {
-    const data = {
-      name: value(funds,r,'Fund'), domain: value(funds,r,'Domain'), source_tag: value(funds,r,'Source tag'),
-      free_score: value(funds,r,'Free score'), fit_pass: value(funds,r,'[O] Fit pass'),
-      our_score: value(funds,r,'[O] Our score'), thais_score: value(funds,r,'[O] Thais score'), source_row_id: r.source_row_id,
-    };
-    const n = normalizeAccountRow(listId, data);
-    accounts.push(n.account); lists.push(n.list); accountIdByDomain.set(n.account.domain, n.account.id);
+/** GET-only read of the saved list + contacts. Rows are small (bounded by max_pages x page_size). */
+export async function readApprovedLoopsterSources(cfg, env) {
+  const api = loopsterEnv(env); const lp = cfg.loopster; const opts = { timeout_ms: lp.timeout_ms, retry: cfg.retry };
+  const counters = (w) => ({ wallet: w.balance?.spendableUsd, records: w.jobs?.left, apiRecords: w.jobs?.apiLeftToday });
+  const before = counters(await getJson(api.base, '/wallet', api.key, opts));
+  const workbooks = await getJson(api.base, '/workbooks', api.key, opts);
+  const workbook = workbooks.workbooks?.find((x) => x.id === lp.workbook_id);
+  if (!workbook || !workbook.tableIds?.includes(lp.list_table_id) || !workbook.tableIds?.includes(lp.people_table_id)) {
+    fail(`Source workbook membership check failed (workbook=${Boolean(workbook)}, list=${Boolean(workbook?.tableIds?.includes(lp.list_table_id))}, people=${Boolean(workbook?.tableIds?.includes(lp.people_table_id))})`);
   }
-  const peopleRows = people.rows.map((r) => normalizePeopleRow({
-    source_row_id: r.source_row_id, domain: value(people,r,'[O] Company domain'),
-    first_name: value(people,r,'First name'), last_name: value(people,r,'Last name'),
-    title: value(people,r,'Job title'), pick: value(people,r,'[O] Pick'),
-    work_email: value(people,r,'[O] Work email'), ready: value(people,r,'[O] Ready to send'),
-  }, accountIdByDomain));
-  return { accounts, lists, people: peopleRows, before: beforeState, after: afterState, savedRows: funds.rows.length, contacts: peopleRows.length };
+  const [list, people] = await Promise.all([readTable(api, cfg, lp.list_table_id), readTable(api, cfg, lp.people_table_id)]);
+  if (list.rows.length !== list.total) fail('Saved list was not fully read');
+  if (lp.expected_rows?.list != null && list.total !== lp.expected_rows.list) fail(`Saved list has ${list.total} rows, config expects ${lp.expected_rows.list}`);
+  if (lp.expected_rows?.people != null && people.total !== lp.expected_rows.people) fail(`Saved contacts have ${people.total} rows, config expects ${lp.expected_rows.people}`);
+  const after = counters(await getJson(api.base, '/wallet', api.key, opts));
+  if (JSON.stringify(before) !== JSON.stringify(after)) fail('Loopster wallet or record counters changed during this GET-only read; stopped before any write');
+  const cell = (t, r, header) => { const c = t.columns.get(header); return c ? r.cells[c] : null; };
+  const pick = (t, r, map) => Object.fromEntries(Object.entries(map).map(([k, header]) => [k, cell(t, r, header)]));
+  return { list, people, before, after, savedRows: list.rows.length, contacts: people.rows.length,
+    listRow: (r) => ({ ...pick(list, r, lp.list_columns), source_row_id: r.source_row_id }),
+    peopleRow: (r) => ({ ...pick(people, r, lp.people_columns), source_row_id: r.source_row_id }) };
 }
 
-async function saveToIgnite(sources, records, options) {
-  const cfg = privateConfig();
-  const caPath = options.ca || cfg.caPath;
-  if (!caPath || !fs.existsSync(caPath)) error('Live database apply requires the verified Supavisor root-CA PEM from the project Dashboard; certificate checks stay enabled');
-  const ca = fs.readFileSync(caPath, 'utf8');
-  if (!ca.includes('-----BEGIN CERTIFICATE-----')) error('The configured Supavisor root-CA file is not PEM');
-  const client = new Client({ connectionString: cfg.db.toString(), ssl: { rejectUnauthorized: true, ca, servername: cfg.db.hostname }, connectionTimeoutMillis: 12000 });
-  await client.connect();
-  try {
-    await client.query('select 1');
-    const who = await client.query('select current_database() db, current_user role');
-    if (who.rows[0].db !== 'postgres' || who.rows[0].role !== `postgres.${cfg.projectRef}`) error('Connected Postgres identity did not match the expected project');
-    await client.query('begin');
-    let countsBefore;
-    try {
-      await client.query(records.migration);
-      countsBefore = await client.query('select (select count(*) from public.accounts where segment = any($1)) accounts, (select count(*) from public.people where segment = any($1)) people, (select count(*) from public.lists where segment = any($1)) lists, (select count(*) from public.messages where segment = any($1)) messages', [sources.segments]);
-      async function upsert(table, columns, rows, conflict) {
-        for (let start = 0; start < rows.length; start += 100) {
-          const batch = rows.slice(start, start + 100);
-          if (!batch.length) continue;
-          const values = []; const params = [];
-          for (const row of batch) {
-            const base = params.length;
-            for (const col of columns) params.push(row[col] ?? null);
-            values.push(`(${columns.map((_, i) => `$${base + i + 1}`).join(',')})`);
-          }
-          const mutable = columns.filter((c) => !['id','loaded_at'].includes(c));
-          const sql = `insert into public.${table} (${columns.join(',')}) values ${values.join(',')} on conflict (${conflict.join(',')}) do update set ${mutable.map((c)=>`${c}=excluded.${c}`).join(',')}, updated_at=now()`;
-          await client.query(sql, params);
-        }
-      }
-      await upsert('accounts',['id','segment','lane','name','domain','description','evidence_source','source_date_text','source_date','raw_json'], sources.accounts,['segment','domain']);
-      await upsert('people',['id','account_id','segment','lane','person_slot','full_name','role','email','source_name','raw_json'], sources.people,['account_id','person_slot']);
-      await upsert('lists',['id','account_id','segment','lane','list_name','score','score_label','source_row_id','raw_json'], sources.lists,['account_id','list_name']);
-      await upsert('messages',['segment','lane','message_type','angle','recipient_role','sequence_step','send_day','subject','body','is_draft','raw_json'], sources.messages,['segment','lane','message_type','recipient_role','sequence_step','subject']);
-      await client.query('create schema if not exists supabase_migrations');
-      await client.query('create table if not exists supabase_migrations.schema_migrations(version text primary key, name text not null, statements text[] not null)');
-      const prior = await client.query('select name, statements from supabase_migrations.schema_migrations where version=$1', ['0002']);
-      if (prior.rows.length && (prior.rows[0].name !== 'p2_segment_store' || prior.rows[0].statements?.[0] !== records.migration)) error('Migration 0002 already records different SQL; append a new numbered migration instead');
-      if (!prior.rows.length) await client.query('insert into supabase_migrations.schema_migrations(version,name,statements) values ($1,$2,$3)', ['0002','p2_segment_store',[records.migration]]);
-      await client.query('commit');
-    } catch (e) { await client.query('rollback'); throw e; }
-    const verify = await client.query('select * from public.segment_read where segment=any($1) order by segment', [sources.segments]);
-    const rowCounts = await client.query('select (select count(*)::int from public.accounts where segment=any($1)) accounts,(select count(*)::int from public.people where segment=any($1)) people,(select count(*)::int from public.lists where segment=any($1)) lists,(select count(*)::int from public.messages where segment=any($1)) messages', [sources.segments]);
-    return { before: countsBefore.rows[0], after: rowCounts.rows[0], segment_read: verify.rows };
-  } finally { await client.end(); }
+/** Units in a fixed order: Loopster accounts (+list, +contacts), local CSV rows, then copy messages. */
+async function* allUnits({ cfg, vc, localMod, localCfg, localDir, messages }) {
+  if (vc) {
+    const accountIdByDomain = new Map(); const accountUnits = [];
+    for (const r of vc.list.rows) {
+      try {
+        const n = normalizeAccountRow(cfg, cfg.loopster.list_table_id, vc.listRow(r));
+        accountIdByDomain.set(n.account.domain, n.account.id);
+        accountUnits.push({ key: `${cfg.segment}:${n.account.domain}`, ops: [{ table: 'accounts', row: n.account }, { table: 'lists', row: n.list }] });
+      } catch (e) { accountUnits.push({ key: `${cfg.segment}:row:${r.source_row_id}`, ops: [], error: e }); }
+    }
+    for (const r of vc.people.rows) {
+      const row = vc.peopleRow(r);
+      const idx = accountUnits.findIndex((u) => u.key === `${cfg.segment}:${String(row.domain || '').trim().toLowerCase()}`);
+      try { const p = normalizePeopleRow(cfg, row, accountIdByDomain); accountUnits[idx].ops.push({ table: 'people', row: p }); }
+      catch (e) { accountUnits.push({ key: `${cfg.segment}:contact:${r.source_row_id}`, ops: [], error: e }); }
+    }
+    yield* accountUnits;
+  }
+  yield* localMod.streamLocalUnits({ cfg: localCfg, dir: localDir });
+  for (const m of messages) yield { key: `message:${m.segment}:${m.lane}:${m.message_type}:${m.sequence_step}:${m.subject}`, ops: [{ table: 'messages', row: m }] };
 }
 
-export function profileRows(sources) {
-  const count = (rows, fn) => rows.filter(fn).length;
-  const people = sources.people;
-  return {
-    loopster_accounts: sources.loopsterAccountCount,
-    local_accounts: sources.localAccounts.length,
-    total_accounts: sources.accounts.length,
-    people_rows: people.length,
-    people_found: count(people, (x) => Boolean(x.full_name)),
-    emails_found: count(people, (x) => Boolean(x.email)),
-    account_scores_present: count(sources.lists, (x) => x.score !== null),
-    messages: sources.messages.length,
-  };
-}
-
-const url = pathToFileURL(process.argv[1] || '').href;
 async function main() {
-  const args = process.argv.slice(2), has = (name) => args.includes(`--${name}`), get = (name) => args[args.indexOf(`--${name}`) + 1];
-  if (cliValue('env')) process.env.P2_ENV_FILE = cliValue('env');
-  if (cliValue('source-dir')) process.env.P2_SOURCE_DIR = cliValue('source-dir');
-  if (cliValue('copy-dir')) process.env.P2_COPY_DIR = cliValue('copy-dir');
-  const plan = !has('apply');
-  const [vc, local, messages] = await Promise.all([
-    readApprovedLoopsterSources(), import('./p2-load.mjs'), Promise.resolve(loadCopy()),
-  ]);
-  const localRows = local.readLocalRows();
-  const localAccounts = localRows.accounts;
-  const localPeople = localRows.people;
-  const localLists = localRows.lists;
-  const allAccounts = [...vc.accounts, ...localAccounts];
-  const allPeople = [...vc.people, ...localPeople];
-  const allLists = [...vc.lists, ...localLists];
-  const segments = [...new Set([...allAccounts.map((x) => x.segment), ...messages.map((x) => x.segment)])];
-  const records = { accounts: allAccounts, people: allPeople, lists: allLists, messages };
-  const source = { ...vc, loopsterAccountCount: vc.accounts.length, accounts: allAccounts, people: allPeople, lists: allLists, localAccounts, localPeople, localLists, messages, segments };
+  const flags = parseFlags();
+  const cfg = loadConfig('p2-loopster', { file: flags.config, strict: true });
+  const localCfg = loadConfig('p2-load', { file: flags.value('local-config') || resolvePath(cfg.local_stage_config), strict: true });
+  const env = loadEnv(flags.value('env'));
+  const localMod = await import('./p2-load.mjs');
+  const localDir = localMod.sourceDir(localCfg, flags);
+  const vc = await readApprovedLoopsterSources(cfg, env);
+  const messages = loadCopy({ cfg, dir: copyDir(cfg, flags) });
   const summary = {
-    profile: profileRows(source),
-    read_scope: `Loopster GET-only: saved-list rows ${vc.savedRows}, saved contacts ${vc.contacts}`, 
-    loopster_wallet: vc.before && vc.after ? { before: vc.before, after: vc.after, unchanged: JSON.stringify(vc.before) === JSON.stringify(vc.after) } : 'not read',
-    score_semantics: 'Saved-list free screening score only, not a validated trigger rank; local CSV sources do not supply scores and remain NULL',
-    emails: 'No contacts have a sourced work email; the VC work-email column is empty for both selected people; CSVs contain no email field',
-    p1_replies: 'not selected, migrated, or written',
-    output_path: path.join(ROOT, 'supabase', 'migrations', '0002_p2_segment_store.sql'),
+    read_scope: `Loopster GET-only: saved-list rows ${vc.savedRows}, saved contacts ${vc.contacts}`,
+    loopster_counters_unchanged: JSON.stringify(vc.before) === JSON.stringify(vc.after),
+    messages: messages.length,
+    p1_replies: 'not selected or written',
   };
-  if (plan) { console.log(JSON.stringify({ mode: 'dry-run', ...summary }, null, 2)); return; }
-  if (!has('confirm-exact-datasets')) error('For an externally scoped load, repeat with --confirm-exact-datasets to match the named CSV, copy, and zero-record Loopster-read sources.');
-  const ca = get('ca');
-  const migration = fs.readFileSync(path.join(ROOT,'supabase','migrations','0002_p2_segment_store.sql'),'utf8');
-  const result = await saveToIgnite(source, { ...records, migration }, { ca });
-  console.log(JSON.stringify({ mode: 'applied', ...summary, database: result }, null, 2));
+  if (flags.apply && !flags.has('confirm-exact-datasets')) fail('For an externally scoped load, repeat with --confirm-exact-datasets to match the configured CSV, copy and Loopster sources.');
+  const client = flags.apply ? await connectDb(env, cfg, { ca: flags.value('ca') }) : null;
+  try {
+    const result = await runUnits({ stage: 'p2-loopster', units: allUnits({ cfg, vc, localMod, localCfg, localDir, messages }), flags, cfg, client });
+    console.log(JSON.stringify({ mode: flags.apply ? 'applied' : 'dry-run', ...summary, ...result }, null, 2));
+  } finally { if (client) await client.end(); }
 }
 
-function pathToFileURL(file) { return new URL(`file:///${file.replaceAll('\\','/')}`); }
-if (process.argv[1] && url === import.meta.url) main().catch((e) => { console.error(e.message); process.exitCode = 1; });
+const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : '';
+if (invokedPath && invokedPath === fileURLToPath(import.meta.url)) main().catch((e) => { console.error(e.message); process.exitCode = 1; });

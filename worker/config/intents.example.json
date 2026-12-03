@@ -1,0 +1,53 @@
+{
+  "_doc": "Intent rules for src/draft.ts. Order matters: the first rule whose phrase appears in the reply wins, most specific first. Phrases match case-insensitively on word boundaries. Languages are split only for reading; all lists of a rule are matched together. Override the whole list with the INTENT_PHRASES var (same JSON shape). Known intents: out_of_office, unsubscribe, wrong_person, not_interested, not_now, interested.",
+  "rules": [
+    {
+      "intent": "out_of_office",
+      "phrases": {
+        "en": ["out of office", "out of the office", "automatic reply", "auto-reply", "autoreply", "on leave", "away until", "maternity leave", "parental leave"],
+        "pt": ["fora do escritório"],
+        "es": []
+      }
+    },
+    {
+      "intent": "unsubscribe",
+      "phrases": {
+        "en": ["unsubscribe", "remove me", "stop emailing", "do not contact", "don't contact", "take me off", "stop contacting"],
+        "pt": [],
+        "es": []
+      }
+    },
+    {
+      "intent": "wrong_person",
+      "phrases": {
+        "en": ["wrong person", "not the right person", "not my area", "not my call", "no longer at", "left the company"],
+        "pt": [],
+        "es": []
+      }
+    },
+    {
+      "intent": "not_interested",
+      "phrases": {
+        "en": ["not interested", "no thanks", "no thank you", "we're good", "we are good", "all set", "not for us"],
+        "pt": ["não tenho interesse"],
+        "es": ["no me interesa"]
+      }
+    },
+    {
+      "intent": "not_now",
+      "phrases": {
+        "en": ["not now", "not right now", "next quarter", "next year", "circle back", "not a priority", "too early", "no time", "don't have time"],
+        "pt": [],
+        "es": []
+      }
+    },
+    {
+      "intent": "interested",
+      "phrases": {
+        "en": ["yes", "interested", "sounds good", "tell me more", "send it", "curious", "keen", "would like", "happy to", "let’s do it", "let's do it", "book", "chat", "call", "how does it work", "more info", "details", "sure"],
+        "pt": ["sim", "tenho interesse"],
+        "es": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+# Local `wrangler dev` values: copy to .dev.vars (gitignored) and fill. Names only, no values here.
+# In production the first four are `wrangler secret put <NAME>`; the rest are wrangler.jsonc "vars".
+
+# Secrets
+WEBHOOK_TOKEN=
+SLACK_WEBHOOK_URL=
+SUPABASE_URL=
+SUPABASE_SERVICE_ROLE_KEY=
+
+# Run-specific vars
+CAMPAIGNS=
+SENDER_SIGNATURE=
+CALENDAR_LINK=
+DRAFT_TEMPLATES=
+INTENT_PHRASES=
+SUPABASE_REPLIES_TABLE=
+
+# Limits (unset = defaults in src/config.ts)
+MAX_BODY_BYTES=
+DEDUPE_TTL_DAYS=
+DROPPED_KEYS_MAX=
+AUTOREPLY_EXCERPT_CHARS=
+SHORT_REPLY_WORDS=
+SLACK_WHO_CHARS=
+SLACK_SUBJECT_CHARS=
+SLACK_META_CHARS=
+SLACK_BODY_CHARS=
+SLACK_DRAFT_CHARS=
+SLACK_NOTES_CHARS=

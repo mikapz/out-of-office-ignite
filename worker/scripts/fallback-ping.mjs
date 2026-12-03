@@ -5,10 +5,12 @@
 //
 //   node scripts/fallback-ping.mjs --reason "no reply by 14:45" [--state state.json]
 //
-// SLACK_WEBHOOK_URL comes from the environment, else from the nearest .env.local. Never printed.
+// SLACK_WEBHOOK_URL comes from the environment, else from this repo's .env.local / .env (worker/
+// first, then the repo root). Never printed.
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const argv = process.argv.slice(2);
 const arg = (n) => {
@@ -16,26 +18,24 @@ const arg = (n) => {
   return i >= 0 ? argv[i + 1] : null;
 };
 
+// Only this repo's own env files, never a parent folder's: worker/.env.local, worker/.env, then
+// the repo root's .env.local and .env. The environment wins over all of them.
+const workerDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ENV_FILES = [workerDir, path.dirname(workerDir)].flatMap((d) => [path.join(d, '.env.local'), path.join(d, '.env')]);
+
 function findVar(name) {
-  if (process.env[name]) return process.env[name].trim();
-  let dir = process.cwd();
-  for (let i = 0; i < 8; i++) {
-    for (const f of ['.env.local', '.env']) {
-      const p = path.join(dir, f);
-      if (!fs.existsSync(p)) continue;
-      const m = fs.readFileSync(p, 'utf8').match(new RegExp(`^\\s*${name}\\s*=\\s*(.+)\\s*$`, 'm'));
-      if (m) return m[1].trim().replace(/^["']|["']$/g, '');
-    }
-    const up = path.dirname(dir);
-    if (up === dir) break;
-    dir = up;
+  if (process.env[name]?.trim()) return process.env[name].trim();
+  for (const p of ENV_FILES) {
+    if (!fs.existsSync(p)) continue;
+    const m = fs.readFileSync(p, 'utf8').match(new RegExp(String.raw`^\s*${name}\s*=\s*(.+?)\s*$`, 'm'));
+    if (m && m[1]) return m[1].trim().replace(/^["']|["']$/g, '');
   }
   return null;
 }
 
 const url = findVar('SLACK_WEBHOOK_URL');
 if (!url) {
-  console.error('No SLACK_WEBHOOK_URL in the environment or any .env.local up from here.');
+  console.error('No SLACK_WEBHOOK_URL in the environment, worker/.env(.local) or the repo root .env(.local).');
   process.exit(1);
 }
 

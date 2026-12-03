@@ -19,6 +19,7 @@ export interface Reply {
   appUrl: string | null;
   sequenceNumber: number | null;
   dedupeKey: string | null;
+  messageId: string | null; // the provider's message id, when the payload carries one
   time: string | null;
   missing: string[]; // fields we need that were not there
   raw: Record<string, unknown>;
@@ -68,6 +69,7 @@ export function normalize(p: J): Reply {
     appUrl: str(p.app_url) ?? str(p.ui_master_inbox_link),
     sequenceNumber:
       typeof p.sequence_number === 'number' ? p.sequence_number : Number(str(p.sequence_number)) || null,
+    messageId,
     dedupeKey: messageId ? `msg:${messageId}` : str(p.stats_id) ? `stats:${str(p.stats_id)}` : null,
     time: str(p.event_timestamp) ?? str(p.time_replied) ?? str(rm?.time) ?? str(replyObj?.received_at) ?? str(p.timestamp),
     missing: [],

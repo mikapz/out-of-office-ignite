@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test scripts/*.test.mjs",
+    "p2-load": "node scripts/p2-load.mjs",
     "p2": "node scripts/p2-loopster.mjs"
   },
   "engines": { "node": ">=22" },

@@ -54,9 +54,44 @@ Copy each prompt into your agent, replacing the bracketed inputs. Research and p
 
 > Read [approved evidence] by segment and message angle. Separate qualified positives, objections to the premise, objections to the offer, and product blocks; exclude internal and synthetic replies from market results. Show denominators and evidence gaps, then recommend the next segment x message bet or the cheapest useful check. If the sample is too small, report insufficient evidence; do not declare a winner.
 
-For P1, the only publishable file under `worker/` is the standalone [replies migration](worker/migrations/0001_replies.sql). For P2, the [segment-store migration](supabase/migrations/0002_p2_segment_store.sql) under `supabase/migrations/` is independent of the P1 replies table. P2 loaders, supporting scripts, and root npm files are local-only, not public inputs.
+All SQL lives in [db/migrations/](db/migrations/), numbered and append-only: [001_replies.sql](db/migrations/001_replies.sql) (P1 replies table), [002_segment_store.sql](db/migrations/002_segment_store.sql) (P2 segment store, independent of the replies table) and [003_audit_timestamps.sql](db/migrations/003_audit_timestamps.sql) (`raw_json`, `loaded_at`, `updated_at` on every table) and [004_replies_natural_key.sql](db/migrations/004_replies_natural_key.sql) (`replies.source_message_id` + unique index, so the Worker upserts instead of duplicating). Apply them in order; never edit an applied one, append `005_…` instead. The P2 loaders are public and config-driven; their inputs (CSV rows, copy drafts) stay local and gitignored.
 
-The Worker runtime derives from private code, and license permission to release it has not been confirmed. The root `.gitignore` keeps all Worker runtime and configuration files local. This handoff is not a deployable demo: configure your own Worker or obtain explicit approval to release the private-derived runtime, and review test-only campaign selection and data retention before deploying.
+### Run the P2 loaders
+
+```bash
+npm install
+cp config/p2-load.example.json config/p2-load.json          # segments, CSV files, column headers
+cp config/p2-loopster.example.json config/p2-loopster.json  # Loopster workbook/table ids, headers, copy files
+# secrets + endpoints: copy .env.template to .env.local and fill it (never commit it)
+node scripts/p2-load.mjs                        # dry run: streams the CSVs and counts, writes nothing
+node scripts/p2-load.mjs --apply --limit 5      # sample first (Rule 2)
+node scripts/p2-load.mjs --apply --resume       # continue from logs/p2-load-cursor.json
+node scripts/p2-loopster.mjs --apply --confirm-exact-datasets --limit 5
+npm test                                        # config + runner tests; data tests need P2_SOURCE_DIR / P2_COPY_DIR
+```
+
+Each `--apply` writes one source row per transaction, logs failed rows to `logs/<stage>-errors.jsonl` without stopping, retries 429/5xx and pooler drops, and keeps its cursor in `logs/<stage>-cursor.json`. Upserts are idempotent on natural keys, so `--offset` / `--resume` overlaps never duplicate. Re-run failed rows with `--offset N --limit 1`.
+
+### Repo layout
+
+```text
+config/            p2-load.example.json, p2-loopster.example.json (filled copies are gitignored)
+db/migrations/     001_replies.sql, 002_segment_store.sql, 003_audit_timestamps.sql, 004_replies_natural_key.sql
+docs/              API references (loopster, smartlead, supabase, slack) + dated build logs
+scripts/           p2-load.mjs, p2-loopster.mjs, lib/ (config, runner), tests
+skills/            company-intel, pocket, loopster-build
+research/loopster/ historical evidence and drafts (read-only)
+worker/            P1 reply Worker (see worker/README.md)
+  src/config.ts      every tunable default in one place (limits, table name)
+  config/            drafts.example.json, intents.example.json (draft copy + intent phrases)
+  wrangler.jsonc     vars with the same defaults; KV id, CAMPAIGNS, SENDER_SIGNATURE are placeholders
+  .dev.vars.example  every secret/var name, no values
+logs/              cursors and per-row error logs (gitignored)
+```
+
+API references: [Loopster](docs/loopster-api-reference.md), [Smartlead](docs/smartlead-api-reference.md), [Supabase](docs/supabase-api-reference.md), [Slack webhooks](docs/slack-api-reference.md). Build log: [3 Dec 2026](docs/2026-12-03-ignite-build-log.md).
+
+The Worker code is tracked in this repo; its run-specific values (KV id, campaign ids, signature, draft copy, secrets) are placeholders or example files, and the filled copies (`.dev.vars`, `.env.local`) are gitignored. This handoff is not a deployable demo: configure your own Worker or obtain explicit approval to release the private-derived runtime, and review test-only campaign selection and data retention before deploying.
 
 ## 18 guesses -> 3 built -> the rest ready to test
 
