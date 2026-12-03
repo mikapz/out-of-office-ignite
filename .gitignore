@@ -1,0 +1,28 @@
+# Private credentials and agent working data.
+.env
+.env.*
+!.env.template
+.dev.vars
+.dev.vars.*
+*.pem
+*.key
+runs/
+*.csv
+*.tsv
+*.jsonl
+*.log
+
+# Private loader inputs (CSV rows with people) stay local.
+/inputs/
+/copy/
+# P1 runtime stays local until release rights and test-only scoping are confirmed.
+/worker/*
+!/worker/migrations/
+
+# Generated dependencies and local runtime state.
+node_modules/
+.wrangler/
+.supabase/
+supabase/.temp/
+.secrets.local.json
+.env.local

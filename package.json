@@ -1,0 +1,14 @@
+{
+  "name": "out-of-office-ignite-store",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test scripts/*.test.mjs",
+    "p2": "node scripts/p2-loopster.mjs"
+  },
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "csv-parse": "5.6.0",
+    "pg": "8.23.1"
+  }
+}
