@@ -35,15 +35,34 @@ One day, 3 Dec 2026 (Brazil time): a three-person team, one person orchestrating
 ## The system
 
 ```text
- 1 RESEARCH   the company + its market, public sources only
- 2 PICK       18 market guesses -> one test -> VC funds (hero) + 2 more built, 21 queued
- 3 LIST       in Loopster: funds -> fit + why it fits -> fund + 2 people
-              -> portfolio company -> buyers + work emails + possible warm path
- 4 COPY       3 angles, same funds, same list
- 5 SEND       Loopster -> Smartlead -> our own test inboxes only
- 6 REPLY      Smartlead webhook -> Cloudflare Worker -> Slack: the reply + a drafted answer
- 7 STORE      Supabase: accounts, people, lists, messages, replies, tagged by segment
- 8 READ       which segment x angle gets replies -> the next bet
+OUT OF OFFICE IGNITE · how the system runs
+ ┌────────────────────────────────────────────────────────────────────────────┐
+ │ 1 RESEARCH   Loopster + its market, public sources only (38 files)         │
+ │ 2 PICK       18 market guesses → one test → VC funds (hero) + 2 more built │
+ │              · 21 queued for Loopster to test next                         │
+ └──────────────────────────────────────┬─────────────────────────────────────┘
+                                        ▼
+ ┌─ 3 LIST · inside LOOPSTER ─────────────────────────────────────────────────┐
+ │ funds (SEC list) → fit check + why it fits → score → fund + 2 people       │
+ │   → its portfolio company (e.g. 1mind) → buyers + work emails              │
+ │   → each account marked: possible warm path to the fund (yes / no + why)   │
+ └──────────────────────────────────────┬─────────────────────────────────────┘
+                                        ▼
+ ┌─ 4 COPY ───────────────────────────────────────────────────────────────────┐
+ │ 3 angles, same funds, same list: customers for your founders ·             │
+ │ four or forty? · platform did that                                         │
+ └──────────────────────────────────────┬─────────────────────────────────────┘
+                                        ▼
+ 5 SEND     Loopster ──push──► SMARTLEAD ──► our own test inboxes only
+                                                   │ someone replies
+ 6 REPLY    CLOUDFLARE WORKER ◄──webhook───────────┘
+               ├──► SLACK #loopster-signals: the reply + a drafted answer
+               │      ("here's 1mind's list: 22 buyers, 17 work emails, 1 warm path")
+               └──► SUPABASE
+ 7 STORE    SUPABASE: accounts · people · lists · messages · replies, tagged by segment
+            → one view per segment: accounts, people, emails found, score
+ 8 READ     which segment × angle gets replies → the next bet
+
  A human approves every spend and every send.
 ```
 
