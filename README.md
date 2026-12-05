@@ -2,7 +2,9 @@
 
 **How we'd find a pre-PMF company's market: researched, segmented, built and proven end to end in 27 hours at Ignite S2.**
 
-![License: MIT](https://img.shields.io/badge/license-MIT-110d13) ![Claude Code skills](https://img.shields.io/badge/Claude_Code-skills-d97757) [![Ignite S2](https://img.shields.io/badge/Ignite_S2-Dec_2026-d8243f)](https://cymate.io/ignite)
+**3rd place at Ignite S2, out of 75 teams.**
+
+![License: MIT](https://img.shields.io/badge/license-MIT-110d13) ![Claude Code skills](https://img.shields.io/badge/Claude_Code-skills-d97757) [![Ignite S2: 3rd of 75](https://img.shields.io/badge/Ignite_S2-3rd_of_75-d8243f)](https://cymate.io/ignite)
 
 [Ignite](https://cymate.io/ignite) is Cymate's annual GTM hackathon: 75 teams, one company each, 27 hours from kickoff to deadline to research it, build its go-to-market and demo the outreach. We got Loopster.
 
@@ -101,7 +103,7 @@ Full sequences, the evidence behind each angle and the blind buyer reads: [copy.
 
 ## Built in 27 hours at Ignite S2
 
-Times are Brazil time, taken from the session logs. 16 Claude Code sessions, up to 5 at once. About 23 of the 27 hours at the keyboard: roughly 15 on research and judgement, 4.5 on the build. No email went to a prospect.
+Times are Brazil time, taken from the session logs. 16 Claude Code sessions, up to 5 at once. About 21 of the 27 hours at the keyboard: roughly 15 on research and judgement, 4.5 on the build. No email went to a prospect.
 
 | When | What happened |
 |---|---|
